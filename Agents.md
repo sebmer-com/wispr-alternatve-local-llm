@@ -2,7 +2,7 @@
 
 ## Product and priorities
 
-`fluid-push-to-talk` is a native macOS 14+ voice-dictation app for Apple Silicon. Audio is recorded and transcribed locally with FluidAudio/CoreML. Normal dictation is local; two-stage commands use the configured OpenAI, Cerebras, or Anthropic provider and explicit authentication method.
+`fluid-push-to-talk` is a native macOS 14+ voice-dictation app for Apple Silicon. Audio is recorded and transcribed locally with FluidAudio/CoreML. Normal dictation is local; two-stage commands use the configured OpenAI, Cerebras, Anthropic, or local MLX provider and explicit authentication method.
 
 Prioritize:
 
@@ -24,6 +24,7 @@ Do not add dependencies unless explicitly required. Prefer small, reversible cha
 - `app/Sources/Command/HermesCommandClient.swift`: model-only subscription client and bridge lifecycle.
 - `scripts/run-hermes-bridge.sh`, `scripts/hermes_command_bridge.py`: existing Hermes runtime discovery, authentication/catalog checks, and direct inference without an agent or tools.
 - `app/Sources/Cerebras/CerebrasChatCompletionsClient.swift`: Qwen 3.8 27B Chat Completions request and multi-image encoding.
+- `app/Sources/MLX/MLXChatCompletionsClient.swift`: loopback-only local MLX (Qwen 4) Chat Completions request, no credentials.
 - `app/Sources/CommandResultGenerator.swift`: shared command prompt generation and provider-error propagation.
 - `app/Sources/Command/CommandRequestDiagnostics.swift`: secret-safe structured request, image, attempt, retry, and terminal logs.
 - `app/Sources/Command/FailedCommandTurnStore.swift`: protected last-failed-command manifest and image retention.
@@ -35,11 +36,12 @@ Do not add dependencies unless explicitly required. Prefer small, reversible cha
 
 ## Provider contract
 
-- `command_provider` accepts `openai`, `cerebras`, or `anthropic`; `command_auth` accepts `hermes` or `api_key`; `command_model` is the exact model ID. `effectiveCommandModel` is the explicit configured string, not a hidden fixed-model override.
+- `command_provider` accepts `openai`, `cerebras`, `anthropic`, or `mlx`; `command_auth` accepts `hermes`, `api_key`, or `local`; `command_model` is the exact model ID. `effectiveCommandModel` is the explicit configured string, not a hidden fixed-model override.
 - Fresh defaults are OpenAI, Hermes authentication, and `gpt-6-luna`, with no app API key. Missing legacy `command_auth` decodes as `api_key` for compatibility. Do not overwrite an explicitly saved model or silently migrate existing authentication.
 - OpenAI API-key mode uses Responses with the configured model, low reasoning, low text verbosity, `store: false`, and low-detail images. Subscription mode maps to Hermes `openai-codex`, not the public API-key endpoint.
 - Anthropic defaults to `claude-haiku-5-5` with either Hermes `anthropic` authentication or a separately billed native Messages API key. The default ID is not proof of account access or catalog availability.
 - Cerebras is fixed to Chat Completions, `qwen-3.8-27b`, low reasoning, and 4096 completion tokens including reasoning. Missing answer text and token-limit truncation must fail without delivering reasoning or partial answers.
+- Local MLX (`mlx`) requires `command_auth: "local"`, and `local` is valid only with `mlx`. It defaults to `mlx-community/Qwen4-35B-A3B-4bit-text`, sends no credentials, and accepts only a loopback `mlx_endpoint`; reject other hosts at decode and before any request. Thinking is disabled per request; `<think>` content, unterminated reasoning, and token-limit truncation are never delivered. A stopped server is an explicit error, never a cloud fallback.
 - Cerebras supports only `api_key`. In native API-key mode, resolve only the selected provider's key (`OPENAI_API_KEY`, `CEREBRAS_API_KEY`, or `ANTHROPIC_API_KEY`) from the environment or `.env` beside the active config. Native requests are usage-based billed, independent of subscriptions.
 - Hermes mode requires an existing compatible Hermes installation. Delegate credential ownership, token refresh, and runtime updates to Hermes, inherit `HERMES_HOME`, and never copy tokens into app config or `.env`. Use direct model inference with no agent/tools; do not alter Hermes' default model or the visible Hermes Agent mode. Accept exact same-provider `gpt-*` or `claude-*` IDs without silently substituting a default; preserve model identity checks.
 - A subscription is not a public API key. Check account entitlements and limits. Anthropic OAuth requires Claude Max plus purchased extra usage credits, not the included Max allowance; warn about costs before login. Never assume Claude is included with ChatGPT.
@@ -104,7 +106,7 @@ Do not add dependencies unless explicitly required. Prefer small, reversible cha
 
 ## Onboarding
 
-- Ask for language, paste shortcut, provider, authentication, exact model ID, and `Control + Option` mode. Provider order is OpenAI, Cerebras, Anthropic; OpenAI/Anthropic auth order is existing Hermes login, API key. Cerebras retains its fixed API-key/model contract. Keep provider, authentication, and model distinct in labels and summaries.
+- Ask for language, paste shortcut, provider, authentication, exact model ID, and `Control + Option` mode. Provider order is OpenAI, Cerebras, Anthropic, Local MLX; OpenAI/Anthropic auth order is existing Hermes login, API key. Cerebras retains its fixed API-key/model contract. Keep provider, authentication, and model distinct in labels and summaries.
 - Ask for a hidden provider key only for `api_key`. Keep endpoints, reasoning, image detail, and retry policy out of onboarding; the model selector is intentional.
 - Provider/auth/model changes belong in `setup`, `config` → Edit core setup, or app config JSON. There is no `--command-model` CLI flag. Preserve unrelated keys and all unrelated settings when saving.
 - Document `hermes auth status openai-codex` and `hermes auth add openai-codex` for OpenAI; document `hermes auth add anthropic --type oauth` only after the Claude Max/extra-credit cost warning and with an explicit API-key alternative. See the official links in README; do not invent CLI commands or claim account access from defaults.

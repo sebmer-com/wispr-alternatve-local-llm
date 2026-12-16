@@ -8,12 +8,14 @@ enum CommandProvider: String, Codable {
     case openAI = "openai"
     case cerebras
     case anthropic
+    case mlx
 
     var displayName: String {
         switch self {
         case .openAI: return "OpenAI"
         case .cerebras: return "Cerebras"
         case .anthropic: return "Anthropic"
+        case .mlx: return "Local MLX"
         }
     }
 
@@ -22,6 +24,7 @@ enum CommandProvider: String, Codable {
         case .openAI: return OpenAISecrets.model
         case .cerebras: return CerebrasSecrets.model
         case .anthropic: return "claude-haiku-5-5"
+        case .mlx: return MLXChatCompletionsClient.defaultModel
         }
     }
 
@@ -30,17 +33,22 @@ enum CommandProvider: String, Codable {
         case .openAI: return OpenAISecrets.apiKeyEnvironmentName
         case .cerebras: return CerebrasSecrets.apiKeyEnvironmentName
         case .anthropic: return "ANTHROPIC_API_KEY"
+        // Local MLX needs no credential.
+        case .mlx: return ""
         }
     }
 
     func resolveAPIKey(configURL: URL) -> String {
-        ProviderSecrets.resolveAPIKey(named: apiKeyEnvironmentName, configURL: configURL)
+        guard self != .mlx else { return "" }
+        return ProviderSecrets.resolveAPIKey(named: apiKeyEnvironmentName, configURL: configURL)
     }
 }
 
 enum CommandAuth: String, Codable {
     case apiKey = "api_key"
     case hermes
+    /// No credential: only valid with the loopback-only `mlx` provider.
+    case local
 }
 
 enum ControlOptionMode: String, Codable {
@@ -73,6 +81,7 @@ struct AppConfig: Codable {
     var commandProvider = CommandProvider.openAI
     var commandAuth = CommandAuth.hermes
     var commandModel = "gpt-6-luna"
+    var mlxEndpoint = MLXChatCompletionsClient.defaultEndpoint.absoluteString
 
     var effectiveCommandModel: String { commandModel }
 
@@ -101,6 +110,7 @@ struct AppConfig: Codable {
         case commandProvider = "command_provider"
         case commandAuth = "command_auth"
         case commandModel = "command_model"
+        case mlxEndpoint = "mlx_endpoint"
         case controlOptionMode = "control_option_mode"
     }
 
@@ -144,10 +154,26 @@ struct AppConfig: Codable {
         guard commandProvider != .cerebras || (commandAuth == .apiKey && commandModel == CerebrasSecrets.model) else {
             throw DecodingError.dataCorruptedError(forKey: .commandAuth, in: container, debugDescription: "Cerebras requires api_key authentication and qwen-3.8-27b")
         }
+        guard (commandProvider == .mlx) == (commandAuth == .local) else {
+            throw DecodingError.dataCorruptedError(forKey: .commandAuth, in: container, debugDescription: "command_auth local is required for, and only valid with, command_provider mlx")
+        }
+        mlxEndpoint = try container.decodeIfPresent(String.self, forKey: .mlxEndpoint) ?? mlxEndpoint
+        guard Self.isValidMLXEndpoint(mlxEndpoint) else {
+            throw DecodingError.dataCorruptedError(forKey: .mlxEndpoint, in: container, debugDescription: "mlx_endpoint must be an http(s) URL on 127.0.0.1, localhost or ::1")
+        }
         controlOptionMode = try container.decodeIfPresent(
             ControlOptionMode.self,
             forKey: .controlOptionMode
         ) ?? .dump
+    }
+
+    var mlxEndpointURL: URL {
+        URL(string: mlxEndpoint) ?? MLXChatCompletionsClient.defaultEndpoint
+    }
+
+    static func isValidMLXEndpoint(_ value: String) -> Bool {
+        guard let url = URL(string: value) else { return false }
+        return MLXChatCompletionsClient.isLoopback(url)
     }
 
     static func isValidCommandModel(_ value: String) -> Bool {
