@@ -2020,6 +2020,9 @@ struct FluidPushToTalk {
         if config.commandAuth == .hermes {
             return HermesCommandClient(provider: config.hermesCommandProvider, model: config.effectiveCommandModel)
         }
+        if config.commandProvider == .mlx {
+            return MLXChatCompletionsClient(model: config.effectiveCommandModel, endpoint: config.mlxEndpointURL)
+        }
         let apiKey = config.commandProvider.resolveAPIKey(configURL: options.activeConfigURL)
         switch config.commandProvider {
         case .openAI:
@@ -2028,6 +2031,8 @@ struct FluidPushToTalk {
             return CerebrasChatCompletionsClient(apiKey: apiKey)
         case .anthropic:
             return AnthropicMessagesClient(apiKey: apiKey, model: config.effectiveCommandModel)
+        case .mlx:
+            preconditionFailure("Local MLX is constructed before API-key resolution")
         }
     }
 

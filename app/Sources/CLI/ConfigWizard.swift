@@ -154,7 +154,9 @@ enum ConfigWizard {
         print("Outputs: paste=\(config.llmOutput.paste.rawValue), dump=\(config.llmOutput.dump.rawValue), bluetooth=\(bluetoothOutput)")
         print("Command LLM: \(providerSummary(config))")
         print("Command model: \(config.effectiveCommandModel)")
-        if config.commandAuth == .hermes {
+        if config.commandAuth == .local {
+            print("Authentication: none; local MLX server at \(config.mlxEndpoint), nothing leaves this Mac")
+        } else if config.commandAuth == .hermes {
             print("Authentication: existing Hermes login (\(config.hermesCommandProvider)); no app API key")
         } else {
             print("API key \(config.commandProvider.apiKeyEnvironmentName): \(masked(config.commandProvider.resolveAPIKey(configURL: paths.configURL)))")
@@ -218,7 +220,10 @@ enum ConfigWizard {
             passed: true,
             detail: config.controlOptionMode.displayName
         ))
-        if config.commandAuth == .hermes {
+        if config.commandAuth == .local {
+            let result = localMLXDoctor(config: config)
+            checks.append(.init(name: "Local MLX server and model", passed: result.passed, detail: result.detail))
+        } else if config.commandAuth == .hermes {
             let result = HermesCommandClient.doctor(provider: config.hermesCommandProvider, model: config.effectiveCommandModel)
             checks.append(.init(name: "Hermes command login and model", passed: result.passed, detail: result.detail))
         } else {
@@ -383,7 +388,7 @@ enum ConfigWizard {
     }
 
     private static func configureCommandProvider(config: inout AppConfig, input: WizardInput) throws {
-        let providers: [CommandProvider] = [.openAI, .cerebras, .anthropic]
+        let providers: [CommandProvider] = [.openAI, .cerebras, .anthropic, .mlx]
         let previous = config.commandProvider
         let choice = input.choose(
             prompt: "Choose command provider",
@@ -391,13 +396,28 @@ enum ConfigWizard {
                 "OpenAI — GPT-6 Luna (existing ChatGPT/Codex login or API key)",
                 "Cerebras — qwen-3.8-27b (API key)",
                 "Anthropic — Claude Haiku 5.5 (existing Hermes login or API key)",
+                "Local MLX — Qwen 4 on this Mac via mlx_lm.server (no API key, no cloud)",
             ],
             defaultIndex: providers.firstIndex(of: previous) ?? 0
         )
         config.commandProvider = providers[choice]
         if config.commandProvider != previous {
             config.commandModel = config.commandProvider.model
-            config.commandAuth = config.commandProvider == .cerebras ? .apiKey : .hermes
+            switch config.commandProvider {
+            case .cerebras: config.commandAuth = .apiKey
+            case .mlx: config.commandAuth = .local
+            default: config.commandAuth = .hermes
+            }
+        }
+        if config.commandProvider == .mlx {
+            config.commandAuth = .local
+            let model = input.prompt("Local MLX model ID (Hugging Face repo served by mlx_lm.server)", defaultValue: config.commandModel)
+            guard AppConfig.isValidCommandModel(model) else {
+                throw CliError.invalidValue("Invalid command model ID; use the exact Hugging Face repo ID")
+            }
+            config.commandModel = model
+            print("Start the local server before using commands: mlx_lm.server --model \(config.commandModel)")
+            return
         }
         if config.commandProvider == .cerebras {
             config.commandAuth = .apiKey
@@ -669,7 +689,12 @@ enum ConfigWizard {
     }
 
     private static func providerSummary(_ config: AppConfig) -> String {
-        let auth = config.commandAuth == .hermes ? "Hermes login" : "API key"
+        let auth: String
+        switch config.commandAuth {
+        case .hermes: auth = "Hermes login"
+        case .apiKey: auth = "API key"
+        case .local: auth = "local, no API key"
+        }
         return "\(config.commandProvider.displayName) \(config.effectiveCommandModel), \(auth), screenshots=up to 5"
     }
 
@@ -954,4 +979,34 @@ enum ShortcutCapture {
         }
         return nil
     }
+}
+
+
+extension ConfigWizard {
+    /// Checks that the loopback MLX server answers and lists the configured model.
+    static func localMLXDoctor(config: AppConfig) -> (passed: Bool, detail: String) {
+        let modelsURL = MLXChatCompletionsClient.modelsURL(for: config.mlxEndpointURL)
+        var request = URLRequest(url: modelsURL)
+        request.timeoutInterval = 3
+        let semaphore = DispatchSemaphore(value: 0)
+        let box = LocalMLXDoctorBox()
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            box.status = (response as? HTTPURLResponse)?.statusCode
+            box.data = data
+            semaphore.signal()
+        }.resume()
+        _ = semaphore.wait(timeout: .now() + 5)
+        guard box.status == 200 else {
+            return (false, "\(modelsURL.absoluteString) not reachable; start: mlx_lm.server --model \(config.effectiveCommandModel)")
+        }
+        let listed = box.data.flatMap { String(data: $0, encoding: .utf8) }?.contains(config.effectiveCommandModel) ?? false
+        return listed
+            ? (true, "\(config.effectiveCommandModel) served at \(config.mlxEndpoint)")
+            : (true, "server reachable at \(config.mlxEndpoint); \(config.effectiveCommandModel) not listed, it will be loaded on first request if available locally")
+    }
+}
+
+private final class LocalMLXDoctorBox: @unchecked Sendable {
+    var status: Int?
+    var data: Data?
 }

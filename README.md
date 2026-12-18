@@ -1,6 +1,6 @@
 # FluidAudio Push To Talk
 
-FluidAudio Push To Talk is a native macOS 14+ voice-dictation app for Apple Silicon. Audio transcription runs locally with FluidAudio/CoreML. Two-stage spoken commands use OpenAI, Cerebras, or Anthropic, selected during setup. Fresh setup defaults to GPT-6 Luna (`gpt-6-luna`) through an existing Hermes OpenAI Codex subscription login; no app API key is needed for that path.
+FluidAudio Push To Talk is a native macOS 14+ voice-dictation app for Apple Silicon. Audio transcription runs locally with FluidAudio/CoreML. Two-stage spoken commands use OpenAI, Cerebras, Anthropic, or a fully local MLX model such as Qwen 4, selected during setup. Fresh setup defaults to GPT-6 Luna (`gpt-6-luna`) through an existing Hermes OpenAI Codex subscription login; no app API key is needed for that path.
 
 ## Features
 
@@ -10,6 +10,7 @@ FluidAudio Push To Talk is a native macOS 14+ voice-dictation app for Apple Sili
 - Configurable OpenAI model, default `gpt-6-luna`, via Hermes login or the native Responses API.
 - Optional Anthropic model, default `claude-haiku-5-5`, via Hermes OAuth or the native Messages API.
 - Cerebras Chat Completions with `qwen-3.8-27b` and an API key.
+- Local MLX: Qwen 4 (`mlx-community/Qwen4-35B-A3B-4bit-text` by default) on this Mac through a loopback `mlx_lm.server`; no API key, nothing leaves the Mac.
 - `Control + Option` selectable as Markdown Dump or one-segment Hermes Agent mode, plus optional ESP32 Bluetooth output.
 
 See [appBehavior.md](appBehavior.md) for exact shortcut behavior.
@@ -42,8 +43,8 @@ The setup wizard asks for:
 
 1. Transcription language.
 2. Paste shortcut.
-3. Command provider, in order: **1 OpenAI, 2 Cerebras, 3 Anthropic**.
-4. For OpenAI or Anthropic, authentication: **1 Existing Hermes login, 2 API key**, then an exact command model ID. Cerebras stays API-key-only with `qwen-3.8-27b`.
+3. Command provider, in order: **1 OpenAI, 2 Cerebras, 3 Anthropic, 4 Local MLX**.
+4. For OpenAI or Anthropic, authentication: **1 Existing Hermes login, 2 API key**, then an exact command model ID. Cerebras stays API-key-only with `qwen-3.8-27b`. Local MLX asks only for the Hugging Face model ID and uses `command_auth: "local"`.
 5. The selected provider's hidden API key, **only** when `api_key` authentication is selected.
 6. `Control + Option`: Markdown Dump or Hermes Agent.
 
@@ -186,6 +187,32 @@ With zero `P` presses, the command request contains no images. Releasing both mo
 ### Hermes authentication for OpenAI or Anthropic
 
 `command_auth: "hermes"` selects the model-only bridge rather than the native API-key clients above. OpenAI maps to Hermes provider `openai-codex`; Anthropic maps to `anthropic`. The bridge uses the exact configured same-provider model ID (`gpt-*` or `claude-*`), forwards ordered images, and delegates credential refresh to the existing Hermes runtime. It never starts an agent or tools, changes Hermes' default model, or falls back to an API key or another provider.
+
+### Local MLX with `local` (Qwen 4)
+
+```json
+{
+  "command_provider": "mlx",
+  "command_auth": "local",
+  "command_model": "mlx-community/Qwen4-35B-A3B-4bit-text",
+  "mlx_endpoint": "http://127.0.0.1:8080/v1/chat/completions"
+}
+```
+
+- Runs an OpenAI-compatible MLX server on this Mac. Qwen 4 (`qwen4_moe`) currently needs mlx-lm from [ml-explore/mlx-lm#2140](https://github.com/ml-explore/mlx-lm/pull/2140):
+
+  ```bash
+  uv tool install "mlx-lm @ git+https://github.com/ml-explore/mlx-lm.git@refs/pull/2140/head"
+  hf download mlx-community/Qwen4-35B-A3B-4bit-text      # ~31 GB, ~32 GB RAM
+  mlx_lm.server --model mlx-community/Qwen4-35B-A3B-4bit-text
+  ```
+
+- `mlx_endpoint` must be `http(s)` on `127.0.0.1`, `localhost` or `::1`; any other host is rejected at config load and before a request is sent. No `Authorization` header is sent.
+- Request: Chat Completions, `temperature: 0.2`, `max_tokens: 4096`, `chat_template_kwargs.enable_thinking: false`, 120 s timeout (the first request loads the weights).
+- A `<think>` block is stripped; unterminated reasoning, missing answer text and token-limit truncation are explicit errors. A stopped server reports `Local MLX server is not running` with the start command, and never falls back to a cloud provider.
+- Screenshots are sent as ordered image parts. `-text` checkpoints are text-only, so a command with `P` screenshots fails explicitly. For image context, serve a multimodal checkpoint (for example `mlx-community/Qwen4-35B-A3B-4bit`) with `mlx_vlm.server` on the same endpoint.
+- Other variants: `3bit-text` (~24 GB), `6bit-text` (~45 GB), `8bit` (~60 GB, multimodal), `oQ5e-mtp` (5-bit mixed, multimodal). Pick one that fits in memory alongside the ASR model.
+- `config doctor` checks that the server answers `GET /v1/models`.
 
 ### Cerebras with `api_key`
 

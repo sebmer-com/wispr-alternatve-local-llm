@@ -227,7 +227,7 @@ struct Options {
             Control + Option is selected during setup: Markdown Dump writes the transcript plus optional P screenshots, while Hermes sends one spoken instruction plus optional P screenshots to a visible Hermes session.
             In Markdown mode, release Control first while holding Option to record a provider command. The provider receives text only; its result and the captured screenshots are written to Markdown.
             After launch, type go and stop in the app Terminal for stop-triggered Obsidian recording. Press Tab to autocomplete terminal commands.
-            Choose OpenAI gpt-6-luna or Anthropic claude-haiku-5-5 with an existing Hermes login or a separate API key. Models are configurable in setup. Cerebras qwen-3.8-27b uses an API key.
+            Choose OpenAI gpt-6-luna or Anthropic claude-haiku-5-5 with an existing Hermes login or a separate API key. Models are configurable in setup. Cerebras qwen-3.8-27b uses an API key. Local MLX runs Qwen 4 (or any MLX model) on this Mac through a loopback mlx_lm.server with no API key.
             Hermes command mode calls only the model, not agent tools. API keys are billed separately; Anthropic OAuth requires Max plus extra usage credits. No automatic provider or billing fallback.
             Bluetooth push-to-talk is disabled by default; enable it in setup and choose a shortcut key.
 

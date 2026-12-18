@@ -64,8 +64,13 @@ def main() -> int:
     ]:
         failed |= require(needle in source, message)
 
-    for forbidden in ["Simple Setup (recommended)", "Advanced Setup", "OpenAI-compatible API preset", "Local MLX"]:
+    for forbidden in ["Simple Setup (recommended)", "Advanced Setup", "OpenAI-compatible API preset"]:
         failed |= require(forbidden not in wizard, f"obsolete onboarding choice remains: {forbidden}")
+    # The removed local command runtime (mlx-run / llm-tool subprocesses) must not return.
+    # The loopback HTTP `mlx` command provider is a separate, supported provider.
+    for forbidden in ["mlx-run", "mlx_run", "llm-tool", "llm_tool", "mlxRun", "llmTool"]:
+        failed |= require(forbidden not in wizard, f"removed local command runtime remains in onboarding: {forbidden}")
+    failed |= require("Local MLX — Qwen 4" in wizard, "onboarding must offer the local MLX command provider")
 
     with tempfile.TemporaryDirectory() as temp_dir:
         config_path = Path(temp_dir) / "config.json"
